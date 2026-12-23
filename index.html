@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PvP Players — Rankings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <!-- Barra superior -->
+  <header class="navbar">
+    <div class="navbar-inner">
+      <div class="nav-left">
+        <a href="#" class="logo" aria-label="PVPPLAYERS">
+          <img src="icons/server-logo.png" alt="Logo del servidor" class="server-logo-img" />
+        </a>
+
+        <nav class="nav-links" id="mainNav">
+          <button class="nav-link active" data-view="home">
+            <i class="fa-solid fa-house"></i> Inicio
+          </button>
+          <button class="nav-link" data-view="tiers-info">
+            <i class="fa-solid fa-chart-simple"></i> Tiers
+          </button>
+          <button class="nav-link" data-view="ranking">
+            <i class="fa-solid fa-trophy"></i> Ranking
+          </button>
+          <button class="nav-link" data-view="about">
+            <i class="fa-solid fa-book"></i> Sobre
+          </button>
+        </nav>
+      </div>
+
+      <div class="nav-actions">
+        <div class="search-box">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="text" id="searchInput" placeholder="Buscar jugador..." />
+        </div>
+        <button id="openAdminBtn" class="btn-tester">
+          <i class="fa-solid fa-shield-halved"></i> Panel Tester
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Banner Hero -->
+  <section class="hero-banner">
+    <div class="hero-overlay"></div>
+    <div class="hero-content">
+      <h1>PvP<span>Players</span></h1>
+      <p class="hero-subtitle">Los mejores jugadores de Minecraft PvP</p>
+      <div class="hero-accent-line"></div>
+    </div>
+  </section>
+
+  <!-- Contenido principal -->
+  <main class="container" id="mainContainer">
+    <!-- Vista: Ranking / Inicio -->
+    <div id="view-ranking">
+      <!-- Barra de modalidades con íconos PNG -->
+      <div class="tabs-wrapper">
+        <nav class="tabs" id="modeTabs">
+          <button class="tab active" data-mode="overall"><img src="icons/overall.png" class="mode-icon" alt=""> OVERALL</button>
+          <button class="tab" data-mode="vanilla"><img src="icons/vanilla.png" class="mode-icon" alt=""> CRYSTAL</button>
+          <button class="tab" data-mode="sword"><img src="icons/sword.png" class="mode-icon" alt=""> SWORD</button>
+          <button class="tab" data-mode="nethpot"><img src="icons/nethpot.png" class="mode-icon" alt=""> NETHERITE POT</button>
+          <button class="tab" data-mode="uhc"><img src="icons/uhc.png" class="mode-icon" alt=""> UHC</button>
+          <button class="tab" data-mode="axe"><img src="icons/axe.png" class="mode-icon" alt=""> AXE</button>
+          <button class="tab" data-mode="pot"><img src="icons/pot.png" class="mode-icon" alt=""> POT</button>
+          <button class="tab" data-mode="smp"><img src="icons/smp.png" class="mode-icon" alt=""> SMP</button>
+          <button class="tab" data-mode="mace"><img src="icons/mace.png" class="mode-icon" alt=""> MACE</button>
+          <button class="tab" data-mode="spearmace"><img src="icons/spearmace.png" class="mode-icon" alt=""> SPEAR</button>
+          <button class="tab" data-mode="dsmp"><img src="icons/dsmp.png" class="mode-icon" alt=""> DSMP</button>
+        </nav>
+      </div>
+
+      <!-- Filtros de Región y Contador -->
+      <div class="filter-bar">
+        <div class="region-filters" id="regionFilters">
+          <button class="region-pill active" data-region="ALL">Todas</button>
+          <button class="region-pill" data-region="SA">SA</button>
+          <button class="region-pill" data-region="NA">NA</button>
+          <button class="region-pill" data-region="EU">EU</button>
+          <button class="region-pill" data-region="AS">AS</button>
+          <button class="region-pill" data-region="OC">OC</button>
+        </div>
+        <span id="playerCount" class="player-count">0 jugadores</span>
+      </div>
+
+      <!-- Encabezado y Tablas de 5 Tiers (solo en modalidades individuales) -->
+      <div id="modeHeaderBar" class="mode-header-bar hidden"></div>
+      <section id="tierColumnsSection" class="tier-columns-grid hidden"></section>
+
+      <!-- Podio y Tabla General (Overall) -->
+      <section id="podiumSection" class="podium-grid hidden"></section>
+      <section id="leaderboardCard" class="leaderboard-card">
+        <div id="statusMsg" class="status-msg">Cargando ranking...</div>
+        <table id="leaderboardTable" class="hidden">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th>JUGADOR</th>
+              <th>REGIÓN</th>
+              <th>PUNTOS</th>
+              <th>TIERS</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <!-- Vista: Tabla de Puntos por Tier -->
+    <section id="view-tiers-info" class="info-card hidden">
+      <h2><i class="fa-solid fa-chart-simple"></i> Sistema de Tiers y Puntos</h2>
+      <p class="info-desc">Cada modalidad otorga puntos según el rango obtenido (High, Mid o Low Tier) que se suman en el ranking <strong>Overall</strong>.</p>
+      <div class="points-grid">
+        <div class="points-tier-box">
+          <h3>Tier 1</h3>
+          <span class="tier-badge tier-HT1">HT1 • 60 pts</span>
+          <span class="tier-badge tier-MT1">MT1 • 52 pts</span>
+          <span class="tier-badge tier-LT1">LT1 • 45 pts</span>
+        </div>
+        <div class="points-tier-box">
+          <h3>Tier 2</h3>
+          <span class="tier-badge tier-HT2">HT2 • 30 pts</span>
+          <span class="tier-badge tier-MT2">MT2 • 25 pts</span>
+          <span class="tier-badge tier-LT2">LT2 • 20 pts</span>
+        </div>
+        <div class="points-tier-box">
+          <h3>Tier 3</h3>
+          <span class="tier-badge tier-HT3">HT3 • 12 pts</span>
+          <span class="tier-badge tier-MT3">MT3 • 9 pts</span>
+          <span class="tier-badge tier-LT3">LT3 • 6 pts</span>
+        </div>
+        <div class="points-tier-box">
+          <h3>Tier 4</h3>
+          <span class="tier-badge tier-HT4">HT4 • 5 pts</span>
+          <span class="tier-badge tier-MT4">MT4 • 4 pts</span>
+          <span class="tier-badge tier-LT4">LT4 • 3 pts</span>
+        </div>
+        <div class="points-tier-box">
+          <h3>Tier 5</h3>
+          <span class="tier-badge tier-HT5">HT5 • 2 pts</span>
+          <span class="tier-badge tier-MT5">MT5 • 1.5 pts</span>
+          <span class="tier-badge tier-LT5">LT5 • 1 pt</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Vista: Sobre PvP Players -->
+    <section id="view-about" class="info-card hidden">
+      <h2><i class="fa-solid fa-book"></i> Sobre PvP Players</h2>
+      <p class="info-desc">
+        <strong>PvP Players</strong> es la tierlist competitiva de Minecraft PvP donde los jugadores demuestran su nivel en 10 modalidades oficiales:
+        Crystal, Sword, NetherPot, UHC, Axe, Diamond Pot, SMP, Mace, Spear Mace y DSMP.
+      </p>
+      <p class="info-desc">
+        Los rangos son asignados exclusivamente por nuestros <strong>Testers verificados</strong> después de evaluar tu desempeño en combates oficiales.
+      </p>
+    </section>
+  </main>
+
+  <!-- Pie de página -->
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="footer-logo">PvP<span>Players</span></span>
+        <span class="footer-sep">•</span>
+        <span class="footer-tagline">Compite • Mejora • Domina</span>
+      </div>
+      <div class="footer-socials">
+        <a href="#" title="Discord"><i class="fa-brands fa-discord"></i></a>
+        <a href="#" title="YouTube"><i class="fa-brands fa-youtube"></i></a>
+        <a href="#" title="X"><i class="fa-brands fa-x-twitter"></i></a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal de Perfil de Jugador -->
+  <div id="playerProfileModal" class="modal hidden">
+    <div class="modal-content profile-modal-content">
+      <button id="closeProfileBtn" class="close-btn profile-close-btn">&times;</button>
+      <div id="profileModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal del Panel Tester -->
+  <div id="adminModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2><i class="fa-solid fa-shield-halved"></i> Panel de Testers</h2>
+        <button id="closeAdminBtn" class="close-btn">&times;</button>
+      </div>
+
+      <!-- Login -->
+      <form id="loginForm">
+        <label>Correo de Tester</label>
+        <input type="email" id="loginEmail" required placeholder="tu@correo.com" />
+        <label>Contraseña</label>
+        <input type="password" id="loginPassword" required placeholder="••••••••" />
+        <button type="submit" class="btn-primary">Iniciar Sesión</button>
+      </form>
+
+      <!-- Gestión de Tiers y Jugadores -->
+      <form id="tierForm" class="hidden">
+        <label>Nick de Minecraft</label>
+        <input type="text" id="playerName" required placeholder="Ej: XeppSar" />
+
+        <label>Región</label>
+        <select id="playerRegion">
+          <option value="SA">SA (Sudamérica)</option>
+          <option value="NA">NA (Norteamérica)</option>
+          <option value="EU">EU (Europa)</option>
+          <option value="AS">AS (Asia)</option>
+          <option value="OC">OC (Oceanía)</option>
+        </select>
+
+        <label>Modalidad</label>
+        <select id="gamemodeSelect">
+          <option value="vanilla">Crystal</option>
+          <option value="sword">Sword</option>
+          <option value="nethpot">NetherPot</option>
+          <option value="uhc">UHC</option>
+          <option value="axe">Axe</option>
+          <option value="pot">Diamond Pot</option>
+          <option value="smp">SMP</option>
+          <option value="mace">Mace</option>
+          <option value="spearmace">Spear Mace</option>
+          <option value="dsmp">DSMP</option>
+        </select>
+
+        <label>Tier Obtenido</label>
+        <select id="tierSelect">
+          <option value="HT1">HT1 (60 pts)</option>
+          <option value="MT1">MT1 (52 pts)</option>
+          <option value="LT1">LT1 (45 pts)</option>
+          <option value="HT2">HT2 (30 pts)</option>
+          <option value="MT2">MT2 (25 pts)</option>
+          <option value="LT2">LT2 (20 pts)</option>
+          <option value="HT3">HT3 (12 pts)</option>
+          <option value="MT3">MT3 (9 pts)</option>
+          <option value="LT3">LT3 (6 pts)</option>
+          <option value="HT4">HT4 (5 pts)</option>
+          <option value="MT4">MT4 (4 pts)</option>
+          <option value="LT4">LT4 (3 pts)</option>
+          <option value="HT5">HT5 (2 pts)</option>
+          <option value="MT5">MT5 (1.5 pts)</option>
+          <option value="LT5">LT5 (1 pt)</option>
+        </select>
+
+        <div class="modal-actions-grid">
+          <button type="submit" class="btn-primary">Guardar Tier</button>
+          <button type="button" id="updateRegionBtn" class="btn-info">Solo Región</button>
+          <button type="button" id="removeTierBtn" class="btn-warning">Quitar 1 Tier</button>
+          <button type="button" id="deletePlayerBtn" class="btn-danger">Borrar Jugador</button>
+        </div>
+      </form>
+
+      <!-- Cambiar Nick -->
+      <form id="renameForm" class="hidden rename-box">
+        <div class="modal-divider"></div>
+        <h3 class="rename-title"><i class="fa-solid fa-pen-to-square"></i> Cambiar Nick de Jugador</h3>
+        <div class="rename-inputs">
+          <input type="text" id="oldPlayerName" required placeholder="Nick actual" />
+          <input type="text" id="newPlayerName" required placeholder="Nuevo nick" />
+        </div>
+        <button type="submit" class="btn-rename">Actualizar Nick</button>
+        <button type="button" id="logoutBtn" class="btn-secondary btn-full">Cerrar Sesión</button>
+      </form>
+
+      <p id="adminFeedback" class="feedback"></p>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
