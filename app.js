@@ -65,8 +65,9 @@ function normalizeMcUuid(uuid) {
   return String(uuid || "").replace(/-/g, "").trim().toLowerCase();
 }
 
-// --- RESOLUCIÓN DE UUID REAL + CASCADA DE SKINS 3D ---
+// --- RESOLUCIÓN DE UUID REAL + CASCADA UNIFICADA DE SKINS (2D Y 3D) ---
 const uuidCache = new Map();
+const uuidInFlight = new Map();
 
 async function resolveRealUuid(username, existingUuid = "") {
   const clean = normalizeMcUuid(existingUuid);
@@ -75,24 +76,52 @@ async function resolveRealUuid(username, existingUuid = "") {
   const key = String(username || "").trim().toLowerCase();
   if (!key) return "";
   if (uuidCache.has(key)) return uuidCache.get(key);
+  if (uuidInFlight.has(key)) return uuidInFlight.get(key);
 
-  try {
-    const res = await fetch(`https://playerdb.co/api/player/minecraft/${encodeURIComponent(username)}`);
-    if (res.ok) {
-      const json = await res.json();
-      const rawId = json?.data?.player?.raw_id || json?.data?.player?.id || "";
-      const resolved = normalizeMcUuid(rawId);
-      if (resolved) {
-        uuidCache.set(key, resolved);
-        return resolved;
+  const promise = (async () => {
+    try {
+      const res = await fetch(`https://playerdb.co/api/player/minecraft/${encodeURIComponent(username)}`);
+      if (res.ok) {
+        const json = await res.json();
+        const rawId = json?.data?.player?.raw_id || json?.data?.player?.id || "";
+        const resolved = normalizeMcUuid(rawId);
+        if (resolved) {
+          uuidCache.set(key, resolved);
+          return resolved;
+        }
       }
+    } catch (err) {
+      console.warn("No se pudo resolver UUID vía playerdb:", err);
     }
-  } catch (err) {
-    console.warn("No se pudo resolver UUID vía playerdb:", err);
-  }
 
-  uuidCache.set(key, "");
-  return "";
+    uuidCache.set(key, "");
+    return "";
+  })();
+
+  uuidInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    uuidInFlight.delete(key);
+  }
+}
+
+function buildAvatarSkinCandidates(player, size = 64) {
+  const cleanUuid = normalizeMcUuid(player?.mc_uuid);
+  const rawName = String(player?.username || "MHF_Steve").trim();
+  const nameRef = encodeURIComponent(rawName);
+  const urls = [];
+
+  if (cleanUuid) {
+    urls.push(`https://visage.surgeplay.com/face/${size}/${cleanUuid}`);
+    urls.push(`https://crafatar.com/avatars/${cleanUuid}?size=${size}&overlay`);
+    urls.push(`https://mc-heads.net/avatar/${cleanUuid}/${size}`);
+  } else {
+    urls.push(`https://mc-heads.net/avatar/${nameRef}/${size}`);
+  }
+  urls.push(`https://mc-heads.net/avatar/MHF_Steve/${size}`);
+
+  return [...new Set(urls)];
 }
 
 function buildBodySkinCandidates(player, size = 160) {
@@ -107,7 +136,6 @@ function buildBodySkinCandidates(player, size = 160) {
     urls.push(`https://crafatar.com/renders/body/${cleanUuid}?scale=6&overlay`);
   }
   urls.push(`https://visage.surgeplay.com/full/${size}/${nameRef}`);
-  urls.push(`https://minotar.net/armor/body/${nameRef}/${size}`);
   urls.push(`https://mc-heads.net/body/${primaryRef}/${size}`);
   urls.push(`https://mc-heads.net/body/MHF_Steve/${size}`);
 
@@ -118,12 +146,16 @@ async function mountProfileSkin(imgEl, player, size = 160) {
   if (!imgEl) return;
 
   const realUuid = await resolveRealUuid(player?.username, player?.mc_uuid);
-  const enrichedPlayer = { ...player, mc_uuid: realUuid };
+  if (realUuid && player && !normalizeMcUuid(player.mc_uuid)) {
+    player.mc_uuid = realUuid;
+  }
+
+  const enrichedPlayer = { ...player, mc_uuid: realUuid || player?.mc_uuid };
   const candidates = buildBodySkinCandidates(enrichedPlayer, size);
   let index = 0;
 
   const tryNext = () => {
-    if (index >= candidates.length) {
+    if (!imgEl.isConnected || index >= candidates.length) {
       imgEl.onerror = null;
       imgEl.onload = null;
       return;
@@ -142,22 +174,50 @@ async function mountProfileSkin(imgEl, player, size = 160) {
 }
 
 function getAvatarUrl(player) {
-  const cleanUuid = normalizeMcUuid(player.mc_uuid);
-  const ref = cleanUuid || player.username;
-  return `https://minotar.net/helm/${encodeURIComponent(ref)}/64.png`;
+  return buildAvatarSkinCandidates(player, 64)[0];
 }
 
 window.handleAvatarError = function (img) {
-  const step = Number(img.dataset.errStep || 0);
-  const user = img.dataset.user || "MHF_Steve";
-  if (step === 0) {
-    img.dataset.errStep = "1";
-    img.src = `https://mc-heads.net/avatar/${encodeURIComponent(user)}/64`;
+  const step = Number(img.dataset.errStep || 0) + 1;
+  const candidates = buildAvatarSkinCandidates(
+    { username: img.dataset.user || "MHF_Steve", mc_uuid: img.dataset.uuid || "" },
+    64
+  );
+
+  if (step < candidates.length) {
+    img.dataset.errStep = String(step);
+    img.src = candidates[step];
   } else {
     img.onerror = null;
-    img.src = "https://minotar.net/helm/MHF_Steve/64.png";
   }
 };
+
+async function hydrateVisibleAvatars(containerEl) {
+  if (!containerEl) return;
+  const imgs = Array.from(containerEl.querySelectorAll("img[data-user]"))
+    .filter(img => !normalizeMcUuid(img.dataset.uuid));
+
+  if (imgs.length === 0) return;
+
+  const batchSize = 4;
+  for (let i = 0; i < imgs.length; i += batchSize) {
+    const batch = imgs.slice(i, i + batchSize);
+    await Promise.all(batch.map(async (img) => {
+      if (!img.isConnected) return;
+      const username = img.dataset.user;
+      const realUuid = await resolveRealUuid(username, "");
+      if (!realUuid || !img.isConnected) return;
+
+      const player = allPlayers.find(p => p.username.toLowerCase() === username.toLowerCase());
+      if (player) player.mc_uuid = realUuid;
+
+      img.dataset.uuid = realUuid;
+      img.dataset.errStep = "0";
+      img.onerror = function () { window.handleAvatarError(this); };
+      img.src = `https://visage.surgeplay.com/face/64/${realUuid}`;
+    }));
+  }
+}
 
 function getTierNumber(tierCode) {
   const m = String(tierCode || "").toUpperCase().match(/[HML]T([1-5])/);
@@ -221,17 +281,36 @@ async function loadLeaderboard() {
   tierColumnsSection.classList.add("hidden");
   modeHeaderBar.classList.add("hidden");
 
-  const { data, error } = await db.from("leaderboard_overall").select("*");
+  const [lbRes, playersRes] = await Promise.all([
+    db.from("leaderboard_overall").select("*"),
+    db.from("players").select("username, mc_uuid")
+  ]);
 
-  if (error) {
-    statusMsg.textContent = "Error al conectar con Supabase: " + error.message;
+  if (lbRes.error) {
+    statusMsg.textContent = "Error al conectar con Supabase: " + lbRes.error.message;
     return;
   }
 
-  allPlayers = (data || [])
+  const uuidByUser = new Map();
+  if (!playersRes.error && Array.isArray(playersRes.data)) {
+    for (const row of playersRes.data) {
+      const clean = normalizeMcUuid(row.mc_uuid);
+      if (row.username && clean) {
+        uuidByUser.set(row.username.toLowerCase(), clean);
+      }
+    }
+  }
+
+  allPlayers = (lbRes.data || [])
     .slice()
     .sort((a, b) => Number(b.total_points) - Number(a.total_points))
-    .map((p, idx) => ({ ...p, overallRank: idx + 1 }));
+    .map((p, idx) => {
+      const cleanUuid =
+        normalizeMcUuid(p.mc_uuid) ||
+        uuidByUser.get(String(p.username || "").toLowerCase()) ||
+        "";
+      return { ...p, mc_uuid: cleanUuid, overallRank: idx + 1 };
+    });
 
   renderCurrentView();
 }
@@ -319,6 +398,7 @@ function renderOverallLeaderboard() {
     const title = getCombatTitle(pts);
     const tiersHtml = buildTiersHtml(p.tiers);
     const safeName = escapeHtml(p.username);
+    const safeUuid = escapeHtml(normalizeMcUuid(p.mc_uuid));
     const crownIcon = rank === 1 ? '<i class="fa-solid fa-crown rank-crown"></i>' : "";
 
     return `
@@ -331,6 +411,7 @@ function renderOverallLeaderboard() {
             <img class="skin-head"
                  src="${getAvatarUrl(p)}"
                  data-user="${safeName}"
+                 data-uuid="${safeUuid}"
                  onerror="handleAvatarError(this)"
                  alt="${safeName}" />
             <div class="player-meta">
@@ -354,6 +435,8 @@ function renderOverallLeaderboard() {
       </tr>
     `;
   }).join("");
+
+  hydrateVisibleAvatars(tbody);
 }
 
 // --- VISTA 2: TABLAS DE 5 TIERS POR MODALIDAD (ESTILO PVPTIERS) ---
@@ -424,6 +507,7 @@ function renderModeTierColumns() {
           const arrowHtml = getSubTierArrows(tierCode);
           const retired = isTierRetired(info);
           const safeName = escapeHtml(p.username);
+          const safeUuid = escapeHtml(normalizeMcUuid(p.mc_uuid));
 
           return `
             <div class="tier-player-card ${subCls} ${retired ? "is-retired" : ""} clickable-player" data-player="${safeName}">
@@ -432,6 +516,7 @@ function renderModeTierColumns() {
                 <img class="tier-player-head"
                      src="${getAvatarUrl(p)}"
                      data-user="${safeName}"
+                     data-uuid="${safeUuid}"
                      onerror="handleAvatarError(this)"
                      alt="${safeName}" />
                 <div class="tier-player-name-wrap">
@@ -463,6 +548,8 @@ function renderModeTierColumns() {
       </div>
     `;
   }).join("");
+
+  hydrateVisibleAvatars(tierColumnsSection);
 }
 
 // --- MODAL DE PERFIL DE JUGADOR (ESTILO PVPTIERS) ---
@@ -504,7 +591,6 @@ function openPlayerProfile(username) {
     `;
   };
 
-  // Slots vacíos con "?" para mantener una fila pareja
   const activeHtml = activeModes.length
     ? activeModes.map(renderSlot).join("")
     : MODE_ORDER.slice(0, 6).map(() => `
@@ -569,7 +655,6 @@ function openPlayerProfile(username) {
 
   profileModal.classList.remove("hidden");
 
-  // Resuelve el UUID real y carga la skin 3D evitando el Steve falso de mc-heads
   const skinImg = document.getElementById("profileSkinImg");
   mountProfileSkin(skinImg, player, 160);
 }
@@ -875,6 +960,9 @@ renameForm.addEventListener("submit", async (e) => {
     feedback.textContent = `No se encontró ningún jugador con el nick exacto "${oldName}".`;
     return;
   }
+
+  uuidCache.delete(oldName.toLowerCase());
+  uuidCache.delete(newName.toLowerCase());
 
   feedback.style.color = "#4ade80";
   feedback.textContent = `¡Listo! ${oldName} ahora aparece como ${newName}.`;
