@@ -757,7 +757,7 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
   feedback.textContent = "Sesión cerrada.";
 });
 
-// Guardar Tier
+// Guardar Tier (vinculando UUID si es cuenta Premium)
 tierForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   feedback.style.color = "#c084fc";
@@ -768,9 +768,14 @@ tierForm.addEventListener("submit", async (e) => {
   const gamemode_id = document.getElementById("gamemodeSelect").value;
   const tier_code = document.getElementById("tierSelect").value;
 
+  const realUuid = await resolveRealUuid(username);
+  const playerPayload = realUuid
+    ? { username, region, mc_uuid: realUuid, is_premium: true }
+    : { username, region };
+
   const { data: player, error: pErr } = await db
     .from("players")
-    .upsert({ username, region }, { onConflict: "username" })
+    .upsert(playerPayload, { onConflict: "username" })
     .select()
     .single();
 
@@ -925,7 +930,7 @@ document.getElementById("deletePlayerBtn").addEventListener("click", async () =>
   loadLeaderboard();
 });
 
-// Cambiar Nick de Jugador
+// Cambiar Nick de Jugador (actualizando también UUID si es Premium)
 renameForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const oldName = document.getElementById("oldPlayerName").value.trim();
@@ -941,9 +946,14 @@ renameForm.addEventListener("submit", async (e) => {
   feedback.style.color = "#c084fc";
   feedback.textContent = "Actualizando nick...";
 
+  const realUuid = await resolveRealUuid(newName);
+  const updatePayload = realUuid
+    ? { username: newName, mc_uuid: realUuid, is_premium: true }
+    : { username: newName, mc_uuid: null, is_premium: false };
+
   const { data, error } = await db
     .from("players")
-    .update({ username: newName })
+    .update(updatePayload)
     .eq("username", oldName)
     .select();
 
